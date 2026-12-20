@@ -7,7 +7,11 @@ and surrounded by nodata. Catalogues, coverage maps and tasking reports need the
 outline of the imaged area, not the bounding box. This tool turns any GeoTIFF into a
 clean polygon in one command.
 
-<!-- TODO: add a screenshot from QGIS: scene + footprint outline -->
+![Footprint of a partial Sentinel-2 scene](docs/footprint_demo.png)
+
+*Sentinel-2 L2A true colour, tile 42UXB near Astana, 10 July 2024: about a quarter of the tile
+lies outside the satellite swath. The red outline is the footprint the tool returns (read at
+1/8 resolution, under a second for a 290 MB scene). Contains modified Copernicus Sentinel data 2024.*
 
 ## Features
 - Uses the raster's own mask (nodata value, alpha band or internal mask)
