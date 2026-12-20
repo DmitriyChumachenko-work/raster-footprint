@@ -120,3 +120,14 @@ def test_dbf_names_stay_unique(scene, tmp_path):
     with shapefile.Reader(str(tmp_path / "n.shp")) as r:
         names = [f[0] for f in r.fields if f[0] != "DeletionFlag"]
     assert len(names) == len(set(names)) == 3
+
+
+def test_same_names_in_different_folders_keep_both(tmp_path):
+    data = np.ones((40, 40), dtype="uint8")
+    paths = []
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        make_raster(tmp_path / d / "scene.tif", data)
+        paths.append(tmp_path / d / "scene.tif")
+    assert main([str(p) for p in paths] + ["-o", str(tmp_path / "out")]) == 0
+    assert sorted(p.name for p in (tmp_path / "out").glob("*.geojson")) == ["a_scene.geojson", "b_scene.geojson"]
