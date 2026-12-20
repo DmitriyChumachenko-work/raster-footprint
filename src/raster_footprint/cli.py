@@ -10,6 +10,22 @@ from pyproj import CRS
 from .core import footprint, write_geojson, write_shapefile
 
 
+def _out_stems(paths: list[Path]) -> dict[Path, str]:
+    """Output name per input; same-named files from different folders get the folder added."""
+    count: dict[str, int] = {}
+    for q in paths:
+        count[q.stem.lower()] = count.get(q.stem.lower(), 0) + 1
+    stems, used = {}, set()
+    for q in paths:
+        stem = q.stem if count[q.stem.lower()] == 1 else f"{q.parent.name}_{q.stem}"
+        base, n = stem, 2
+        while stem.lower() in used:
+            stem, n = f"{base}_{n}", n + 1
+        used.add(stem.lower())
+        stems[q] = stem
+    return stems
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Extract the valid-data footprint of rasters.")
     p.add_argument("rasters", nargs="+", type=Path, help="input GeoTIFF(s)")
@@ -26,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
 
     a.out_dir.mkdir(parents=True, exist_ok=True)
     failed = 0
+    stems = _out_stems(a.rasters)
     for path in a.rasters:
         try:
             geom = footprint(path, scale=a.scale, simplify=a.simplify, min_area=a.min_area,
@@ -36,10 +53,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         props = {"name": path.stem}
         if a.format == "geojson":
-            out = a.out_dir / f"{path.stem}.geojson"
+            out = a.out_dir / f"{stems[path]}.geojson"
             write_geojson(geom, out, props)
         else:
-            out = a.out_dir / f"{path.stem}.shp"
+            out = a.out_dir / f"{stems[path]}.shp"
             write_shapefile(geom, out, a.crs, props)
         print(f"[ok] {path} -> {out}")
     return 1 if failed else 0
