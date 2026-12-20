@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "raster-footprint"
+version = "0.1.0"
+description = "Extract the valid-data footprint of a GeoTIFF as GeoJSON or Shapefile"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = ["rasterio>=1.3", "shapely>=2.0", "pyproj>=3.4", "numpy", "pyshp>=2.3"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+raster-footprint = "raster_footprint.cli:main"

@@ -1,0 +1,45 @@
+"""Command line interface: raster-footprint scene.tif -o scene.geojson"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .core import footprint, write_geojson, write_shapefile
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Extract the valid-data footprint of rasters.")
+    p.add_argument("rasters", nargs="+", type=Path, help="input GeoTIFF(s)")
+    p.add_argument("-o", "--out-dir", type=Path, default=Path("."), help="output folder")
+    p.add_argument("-f", "--format", choices=["geojson", "shp"], default="geojson")
+    p.add_argument("--scale", type=int, default=4, help="read mask at 1/scale resolution (default 4)")
+    p.add_argument("--simplify", type=float, default=1.0, help="tolerance in mask pixels (default 1)")
+    p.add_argument("--min-area", type=float, default=16, help="drop parts smaller than N mask pixels")
+    p.add_argument("--keep-holes", action="store_true", help="keep interior nodata holes")
+    p.add_argument("--crs", default="EPSG:4326", help="output CRS (default EPSG:4326)")
+    a = p.parse_args(argv)
+
+    a.out_dir.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    for path in a.rasters:
+        try:
+            geom = footprint(path, scale=a.scale, simplify=a.simplify, min_area=a.min_area,
+                             fill_holes=not a.keep_holes, to_crs=a.crs)
+        except Exception as exc:  # report and continue with the next file
+            print(f"[skip] {path}: {exc}", file=sys.stderr)
+            failed += 1
+            continue
+        props = {"name": path.stem}
+        if a.format == "geojson":
+            out = a.out_dir / f"{path.stem}.geojson"
+            write_geojson(geom, out, props)
+        else:
+            out = a.out_dir / f"{path.stem}.shp"
+            write_shapefile(geom, out, a.crs, props)
+        print(f"[ok] {path} -> {out}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
