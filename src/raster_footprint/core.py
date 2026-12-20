@@ -49,7 +49,7 @@ def footprint(
         mask, tr = _valid_mask(src, scale)
         src_crs = src.crs
 
-    pixel = abs(tr.a)
+    pixel = abs(tr.determinant) ** 0.5  # also right for rotated rasters
     parts = [
         shape(geom)
         for geom, val in features.shapes(mask.astype(np.uint8), mask=mask, transform=tr)
@@ -73,11 +73,41 @@ def footprint(
 
     if to_crs is not None and CRS(to_crs) != CRS(src_crs.to_wkt()):
         t = Transformer.from_crs(src_crs.to_wkt(), to_crs, always_xy=True)
-        geom = shapely.transform(geom, lambda xy: np.column_stack(t.transform(xy[:, 0], xy[:, 1])))
+        # Straight edges bend in another CRS, so add points first and drop the useless ones afterwards.
+        minx, miny, maxx, maxy = geom.bounds
+        dense = shapely.segmentize(geom, max(maxx - minx, maxy - miny) / 100)
+        out = shapely.transform(dense, lambda xy: np.column_stack(t.transform(xy[:, 0], xy[:, 1])))
+        geographic = CRS(to_crs).is_geographic
+        if geographic:
+            out = _shift_over_antimeridian(out)
+        out = out.simplify(0.5 * pixel * (out.area / geom.area) ** 0.5, preserve_topology=True)
+        geom = _split_at_antimeridian(out) if geographic else out
     return geom
 
 
-def write_geojson(geom, out: str | Path, properties: dict | None = None) -> None:
+def _shift_over_antimeridian(geom):
+    """Make a scene that crosses the 180th meridian continuous (longitudes up to 360)."""
+    west, _, east, _ = geom.bounds
+    if east - west <= 180:
+        return geom
+    moved = shapely.transform(geom, lambda xy: np.column_stack([np.where(xy[:, 0] < 0, xy[:, 0] + 360, xy[:, 0]), xy[:, 1]]))
+    return moved if 0 < moved.bounds[2] - moved.bounds[0] < 180 else geom
+
+
+def _split_at_antimeridian(geom):
+    """Cut at 180 degrees, as RFC 7946 asks."""
+    if geom.bounds[2] <= 180:
+        return geom
+    west = geom.intersection(shapely.box(-180, -90, 180, 90))
+    east = shapely.transform(geom.intersection(shapely.box(180, -90, 540, 90)), lambda xy: xy - [360, 0])
+    polys = [p for g in (west, east) for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon"]
+    return shapely.MultiPolygon(polys)
+
+
+def write_geojson(geom, out: str | Path, properties: dict | None = None, crs: str = "EPSG:4326") -> None:
+    """Write one feature. GeoJSON is always WGS 84 (RFC 7946), so any other ``crs`` is refused."""
+    if CRS(crs) != CRS("EPSG:4326"):
+        raise ValueError("GeoJSON must be in EPSG:4326; write a Shapefile for other CRS")
     fc = {
         "type": "FeatureCollection",
         "features": [{"type": "Feature", "properties": properties or {}, "geometry": mapping(geom)}],
@@ -93,9 +123,14 @@ def write_shapefile(geom, out: str | Path, crs: str = "EPSG:4326", properties: d
     props = properties or {}
     with shapefile.Writer(str(out), shapeType=shapefile.POLYGON) as w:
         w.field("name", "C", size=254)
+        used = {"name"}
         for key in props:
             if key != "name":
-                w.field(key[:10], "C", size=254)
+                short, n = key[:10], 1
+                while short.lower() in used:  # DBF names have 10 characters at most
+                    short, n = f"{key[:10 - len(str(n)) - 1]}_{n}", n + 1
+                used.add(short.lower())
+                w.field(short, "C", size=254)
         polys = list(getattr(geom, "geoms", [geom]))
         rings = []
         for p in polys:
