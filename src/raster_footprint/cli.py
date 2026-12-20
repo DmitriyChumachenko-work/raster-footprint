@@ -5,6 +5,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from pyproj import CRS
+
 from .core import footprint, write_geojson, write_shapefile
 
 
@@ -19,6 +21,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--keep-holes", action="store_true", help="keep interior nodata holes")
     p.add_argument("--crs", default="EPSG:4326", help="output CRS (default EPSG:4326)")
     a = p.parse_args(argv)
+    if a.format == "geojson" and CRS(a.crs) != CRS("EPSG:4326"):
+        p.error("GeoJSON must be in EPSG:4326; use --format shp for other CRS")
 
     a.out_dir.mkdir(parents=True, exist_ok=True)
     failed = 0

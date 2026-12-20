@@ -67,3 +67,56 @@ def test_cli(scene, tmp_path):
     out = tmp_path / "out"
     assert main([str(scene), "-o", str(out), "-f", "shp", "--scale", "1"]) == 0
     assert (out / "scene.shp").exists()
+
+
+def rotated(path, angle, crs="EPSG:32642", x=500000, y=5700000, size=100, pixel=10):
+    tr = rasterio.Affine.translation(x, y) * rasterio.Affine.rotation(angle) * rasterio.Affine.scale(pixel, -pixel)
+    data = np.ones((size, size), dtype=np.uint8)
+    data[50, :] = 0
+    data[50, 0] = 0
+    with rasterio.open(path, "w", driver="GTiff", height=size, width=size, count=1, dtype="uint8",
+                       crs=crs, transform=tr, nodata=0) as dst:
+        dst.write(data, 1)
+    return path
+
+
+@pytest.mark.parametrize("angle", [0, 30, 90])
+def test_min_area_on_rotated_raster(tmp_path, angle):
+    path = rotated(tmp_path / "r.tif", angle)  # parts of 5000 and 4900 pixels
+    geom = footprint(path, to_crs=None, min_area=4950)
+    assert geom.area == pytest.approx(5000 * 100)
+
+
+def test_geojson_refuses_other_crs(scene, tmp_path):
+    with pytest.raises(ValueError, match="4326"):
+        write_geojson(footprint(scene, to_crs=None), tmp_path / "a.geojson", crs="EPSG:32642")
+    with pytest.raises(SystemExit):
+        main([str(scene), "-o", str(tmp_path), "--crs", "EPSG:32642"])
+
+
+def test_antimeridian_is_split(tmp_path):
+    path = rotated(tmp_path / "am.tif", 0, crs="EPSG:32660", x=600000, y=7000000, pixel=1000)
+    geom = footprint(path, min_area=10)
+    assert geom.geom_type == "MultiPolygon" and geom.is_valid
+    assert sum(p.bounds[2] - p.bounds[0] for p in geom.geoms) < 5  # not a belt around the globe
+    assert geom.bounds[0] == -180 and geom.bounds[2] == 180
+
+
+def test_long_edges_follow_the_projection(tmp_path):
+    path = rotated(tmp_path / "big.tif", 0, x=300000, size=1000, pixel=110)
+    native = footprint(path, to_crs=None, scale=1)
+    from pyproj import Transformer
+    import shapely
+    back = Transformer.from_crs("EPSG:4326", "EPSG:32642", always_xy=True)
+    dense = shapely.segmentize(footprint(path, scale=1), 0.005)
+    got = shapely.transform(dense, lambda xy: np.column_stack(back.transform(xy[:, 0], xy[:, 1])))
+    assert shapely.hausdorff_distance(got, native) < 110  # one pixel; straight edges in degrees miss by more
+
+
+def test_dbf_names_stay_unique(scene, tmp_path):
+    import shapefile
+    write_shapefile(footprint(scene), tmp_path / "n.shp",
+                    properties={"name": "s", "acquisition_start": "1", "acquisition_stop": "2"})
+    with shapefile.Reader(str(tmp_path / "n.shp")) as r:
+        names = [f[0] for f in r.fields if f[0] != "DeletionFlag"]
+    assert len(names) == len(set(names)) == 3

@@ -19,6 +19,8 @@ lies outside the satellite swath. The red outline is the footprint the tool retu
 - Removes speckle (`--min-area`), fills interior holes, simplifies the outline
 - Reprojects to any CRS (WGS 84 by default)
 - Writes GeoJSON or Shapefile (with `.prj`), processes whole folders in batch
+- GeoJSON is always WGS 84, as RFC 7946 requires; use Shapefile for other CRS
+- Scenes across the 180th meridian are split into two parts
 
 ## Install
 ```bash
